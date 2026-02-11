@@ -119,20 +119,26 @@
   </div>
   <input type="file" id="fileInput" accept=".xlsx,.xls">
 
-  <div class="ratio-panel" style="margin-top:16px; padding:16px; background:#fff; border-radius:10px; border:1px solid #e5e5ea;">
-    <div style="font-weight:600; margin-bottom:12px; color:#1d1d1f;">안분 비율 (합계 100%)</div>
-    <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
-      <label style="display:flex; align-items:center; gap:6px;">
-        <span style="min-width:50px;">공홈</span>
-        <input type="number" id="ratioGonghom" value="70" min="0" max="100" style="width:70px; padding:8px 10px; border:1px solid #c7c7cc; border-radius:6px;">
+  <div class="ratio-panel" style="margin-top:12px; padding:12px 14px; background:#fff; border-radius:8px; border:1px solid #e5e5ea;">
+    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:0.9rem;">
+      <span style="font-weight:600; color:#1d1d1f; flex-shrink:0;">안분 비율</span>
+      <span style="color:#aeaeae; flex-shrink:0;">|</span>
+      <label style="display:inline-flex; align-items:center; gap:4px;">
+        <span style="color:#6e6e73; min-width:38px;">공홈</span>
+        <input type="number" id="ratioGonghom" value="70" min="0" max="100" style="width:52px; padding:6px 8px; border:1px solid #c7c7cc; border-radius:6px; font-size:0.9rem;">
         <span>%</span>
       </label>
-      <label style="display:flex; align-items:center; gap:6px;">
-        <span style="min-width:50px;">무신사</span>
-        <input type="number" id="ratioMusinsa" value="30" min="0" max="100" style="width:70px; padding:8px 10px; border:1px solid #c7c7cc; border-radius:6px;">
+      <label style="display:inline-flex; align-items:center; gap:4px;">
+        <span style="color:#6e6e73; min-width:38px;">무신사</span>
+        <input type="number" id="ratioMusinsa" value="30" min="0" max="100" style="width:52px; padding:6px 8px; border:1px solid #c7c7cc; border-radius:6px; font-size:0.9rem;">
         <span>%</span>
       </label>
-      <span id="ratioSum" style="font-size:0.85rem; color:#6e6e73;"></span>
+      <label style="display:inline-flex; align-items:center; gap:4px;">
+        <span style="color:#6e6e73; min-width:48px;">이외채널</span>
+        <input type="number" id="ratioEtc" value="0" min="0" max="100" style="width:52px; padding:6px 8px; border:1px solid #c7c7cc; border-radius:6px; font-size:0.9rem;">
+        <span>%</span>
+      </label>
+      <span id="ratioSum" style="margin-left:4px; font-size:0.85rem; font-weight:500;"></span>
     </div>
   </div>
 
@@ -160,7 +166,7 @@
       <li><strong>표 구조 자동 인식</strong>: x,y 위치와 무관하게 스타일코드·컬러·온라인 표를 찾아 변환</li>
       <li>발주량: 발주량 표 | 온라인 수량: "온라인" 헤더가 있는 표 (오프라인 표 제외)</li>
       <li>사이즈: S→090, M→095, L→100, XL→105, XXL→110, FREE→999</li>
-      <li><strong>안분 비율</strong>: 공홈/무신사 비율 입력 (합계 100%)</li>
+      <li><strong>안분 비율</strong>: 공홈/무신사/이외채널 비율 입력 (합계 100%)</li>
     </ul>
   </div>
 
@@ -168,6 +174,23 @@
     const SIZE_MAP = { S: '090', M: '095', L: '100', XL: '105', XXL: '110', FREE: '999' };
     // 발주량: 첫 번째 S,M,L,XL 블록 (cols 5-9), 온라인: "온라인" 텍스트가 있는 블록
     const ORDER_COLS = { S: 5, M: 6, L: 7, XL: 8, XXL: 9 };
+
+    function headerToSizeCode(val) {
+      if (val == null || val === '') return null;
+      const s = String(val).trim().toUpperCase().replace(/\s/g, '');
+      if (SIZE_MAP[s]) return SIZE_MAP[s];
+      const n = parseInt(s, 10);
+      if (!isNaN(n) && n >= 0 && n <= 999) return String(n).padStart(3, '0');
+      return null;
+    }
+
+    function formatSizeCode(size) {
+      const s = String(size).trim();
+      if (SIZE_MAP[s.toUpperCase()]) return SIZE_MAP[s.toUpperCase()];
+      const n = parseInt(s, 10);
+      if (!isNaN(n) && n >= 0 && n <= 999) return String(n).padStart(3, '0');
+      return String(size).padStart(3, '0');
+    }
 
     function isStyleCode(val) {
       if (!val || typeof val !== 'string') return false;
@@ -191,49 +214,126 @@
     function createSku(style, color, size) {
       const st = String(style).trim().toUpperCase().replace(/\s/g, '').slice(0, 10);
       const co = formatColor(color);
-      const si = String(size).padStart(3, '0');
+      const si = formatSizeCode(size);
       return st + co + si;
     }
 
+    function buildSizeListFromRow(row, startCol) {
+      const list = [];
+      for (let i = 0; i < 20; i++) {
+        const col = startCol + i;
+        if (col >= (row.length || 0)) break;
+        const code = headerToSizeCode(row[col]);
+        if (code) list.push({ col, sizeCode: code });
+        else break;
+      }
+      return list;
+    }
+
     function findOnlineAndOrderLayouts(rows) {
-      const onlineLayouts = [];
-      const seen = new Set();
+      const smlLayouts = [];
+      const smlFallback = [];
+      const freeLayouts = [];
+      const seenSml = new Set();
+      const seenFree = new Set();
       for (let r = 0; r < Math.min(100, rows.length); r++) {
         const row = rows[r] || [];
-        for (let c = 0; c < Math.max(0, (row.length || 0) - 5); c++) {
-          const v1 = String(row[c+1] || '').trim().toUpperCase();
-          const v2 = String(row[c+2] || '').trim().toUpperCase();
-          const v3 = String(row[c+3] || '').trim().toUpperCase();
-          const v4 = String(row[c+4] || '').trim().toUpperCase();
-          const v5 = String(row[c+5] || '').trim().toUpperCase();
+        const maxC = Math.max(0, (row.length || 0) - 4);
+        for (let c = -1; c < maxC; c++) {
+          const c0 = Math.max(0, c);
+          const v0 = String((row[c0] || '')).trim().toUpperCase();
+          const v1 = String((row[c0+1] || '')).trim().toUpperCase();
+          const v2 = String((row[c0+2] || '')).trim().toUpperCase();
+          const v3 = String((row[c0+3] || '')).trim().toUpperCase();
+          const v4 = String((row[c0+4] || '')).trim().toUpperCase();
+          const v5 = c0+5 < row.length ? String((row[c0+5] || '')).trim().toUpperCase() : '';
           let blockHeader = '';
-          for (let rr = Math.max(0, r - 2); rr <= r; rr++) {
+          for (let rr = Math.max(0, r - 5); rr <= Math.min(r + 1, rows.length - 1); rr++) {
             const rrow = rows[rr] || [];
-            for (let cc = c; cc <= Math.min(c + 5, rrow.length - 1); cc++) {
+            for (let cc = Math.max(0, c0 - 2); cc <= Math.min(c0 + 6, rrow.length - 1); cc++) {
               blockHeader += String(rrow[cc] || '') + ' ';
             }
           }
-          const isOnlineBlock = blockHeader.indexOf('온라인') >= 0 && blockHeader.indexOf('오프라인') < 0;
-          if (v1 === 'S' && v2 === 'M' && v3 === 'L' && v4 === 'XL' && isOnlineBlock) {
-            const key = 'S' + (c+1);
-            if (!seen.has(key)) {
-              seen.add(key);
-              onlineLayouts.push({ S: c+1, M: c+2, L: c+3, XL: c+4, XXL: v5 === 'XXL' ? c+5 : -1, FREE: -1 });
+          const hasOnline = blockHeader.indexOf('온라인') >= 0;
+          const hasOffline = blockHeader.indexOf('오프라인') >= 0;
+          const isOnlineBlock = hasOnline && !hasOffline;
+          if (v0 === 'S' && v1 === 'M' && v2 === 'L' && v3 === 'XL' && c === -1) {
+            const key = 'S0';
+            if (!seenSml.has(key)) {
+              seenSml.add(key);
+              const sizeList = buildSizeListFromRow(row, 0);
+              const layout = sizeList.length > 0
+                ? { sizeList, S: 0, M: 1, L: 2, XL: 3, XXL: sizeList.length > 4 ? 4 : -1, FREE: -1 }
+                : { S: 0, M: 1, L: 2, XL: 3, XXL: v4 === 'XXL' ? 4 : -1, FREE: -1 };
+              if (isOnlineBlock) smlLayouts.push(layout);
+              else smlFallback.push(layout);
             }
-          } else if (v1 === 'TOTAL' && v2 === 'FREE' && isOnlineBlock) {
-            const key = 'F' + (c+2);
-            if (!seen.has(key)) { seen.add(key); onlineLayouts.push({ S: -1, M: -1, L: -1, XL: -1, XXL: -1, FREE: c+2 }); }
+          }
+          if (v1 === 'S' && v2 === 'M' && v3 === 'L' && v4 === 'XL' && c >= 0) {
+            const key = 'S' + (c+1);
+            if (!seenSml.has(key)) {
+              seenSml.add(key);
+              const sizeList = buildSizeListFromRow(row, c+1);
+              const layout = sizeList.length > 0
+                ? { sizeList, S: c+1, M: c+2, L: c+3, XL: c+4, XXL: sizeList.length > 4 ? c+5 : -1, FREE: -1 }
+                : { S: c+1, M: c+2, L: c+3, XL: c+4, XXL: v5 === 'XXL' ? c+5 : -1, FREE: -1 };
+              if (isOnlineBlock) smlLayouts.push(layout);
+              else smlFallback.push(layout);
+            }
+          }
+          if (v1 === 'TOTAL' && v2 === 'FREE' && isOnlineBlock) {
+            const key = 'F' + (c0+2);
+            if (!seenFree.has(key)) {
+              seenFree.add(key);
+              freeLayouts.push({ S: -1, M: -1, L: -1, XL: -1, XXL: -1, FREE: c0+2 });
+            }
           }
         }
       }
-      return onlineLayouts;
+      if (smlLayouts.length > 0) return [...smlLayouts, ...freeLayouts];
+      if (smlFallback.length > 0) return [...smlFallback.slice(-1), ...freeLayouts];
+      for (let r = 0; r < Math.min(100, rows.length); r++) {
+        const row = rows[r] || [];
+        let blockHeader = '';
+        for (let rr = Math.max(0, r - 5); rr <= Math.min(r + 1, rows.length - 1); rr++) {
+          const rrow = rows[rr] || [];
+          for (let cc = 0; cc < Math.min(30, rrow.length); cc++) blockHeader += String(rrow[cc] || '') + ' ';
+        }
+        if (blockHeader.indexOf('온라인') < 0 || blockHeader.indexOf('오프라인') >= 0) continue;
+        for (let c0 = 0; c0 < (row.length || 0); c0++) {
+          const sizeList = buildSizeListFromRow(row, c0);
+          if (sizeList.length < 1) continue;
+          const key = 'Dyn' + c0 + '_' + sizeList.length;
+          if (!seenSml.has(key)) {
+            seenSml.add(key);
+            smlLayouts.push({
+              sizeList,
+              S: sizeList[0].col,
+              M: sizeList.length > 1 ? sizeList[1].col : -1,
+              L: sizeList.length > 2 ? sizeList[2].col : -1,
+              XL: sizeList.length > 3 ? sizeList[3].col : -1,
+              XXL: sizeList.length > 4 ? sizeList[4].col : -1,
+              FREE: -1
+            });
+            break;
+          }
+        }
+        if (smlLayouts.length > 0) break;
+      }
+      if (smlLayouts.length > 0) return [...smlLayouts, ...freeLayouts];
+      return freeLayouts;
     }
 
     function detectDataColumns(rows, onlineCols) {
-      const firstDataCol = Math.min(
-        onlineCols.S >= 0 ? onlineCols.S : 999,
-        onlineCols.FREE >= 0 ? onlineCols.FREE : 999
-      ) - 1;
+      let firstDataCol = 999;
+      if (onlineCols.sizeList && onlineCols.sizeList.length > 0) {
+        firstDataCol = Math.min(...onlineCols.sizeList.map(x => x.col)) - 1;
+      } else {
+        firstDataCol = Math.min(
+          onlineCols.S >= 0 ? onlineCols.S : 999,
+          onlineCols.FREE >= 0 ? onlineCols.FREE : 999
+        ) - 1;
+      }
       if (firstDataCol < 2) return { styleCol: 1, colorCodeCol: 2, colorNameCol: 3 };
       let best = { styleCol: 1, colorCodeCol: 2, colorNameCol: 3 };
       let bestCount = 0;
@@ -242,7 +342,7 @@
         const cn = sc + 2;
         if (cn >= firstDataCol) continue;
         const dataCols = { styleCol: sc, colorCodeCol: cc, colorNameCol: cn };
-        const res = parseSheet(rows, onlineCols, findOrderCols(rows), 0.7, 0.3, dataCols);
+        const res = parseSheet(rows, onlineCols, findOrderCols(rows), 0.7, 0.3, 0, dataCols);
         if (res.length > bestCount) {
           bestCount = res.length;
           best = dataCols;
@@ -254,7 +354,17 @@
     function findOrderCols(rows) {
       for (let r = 0; r < Math.min(50, rows.length); r++) {
         const row = rows[r] || [];
-        for (let c = 0; c < row.length - 5; c++) {
+        if (row.length >= 5) {
+          const v0 = String((row[0] || '')).trim().toUpperCase();
+          const v1 = String((row[1] || '')).trim().toUpperCase();
+          const v2 = String((row[2] || '')).trim().toUpperCase();
+          const v3 = String((row[3] || '')).trim().toUpperCase();
+          const v4 = String((row[4] || '')).trim().toUpperCase();
+          if (v0 === 'S' && v1 === 'M' && v2 === 'L' && v3 === 'XL') {
+            return { S: 0, M: 1, L: 2, XL: 3, XXL: v4 === 'XXL' ? 4 : -1 };
+          }
+        }
+        for (let c = 0; c < Math.max(0, row.length - 5); c++) {
           const v1 = String(row[c+1] || '').trim().toUpperCase();
           const v2 = String(row[c+2] || '').trim().toUpperCase();
           const v3 = String(row[c+3] || '').trim().toUpperCase();
@@ -268,20 +378,25 @@
       return { S: 5, M: 6, L: 7, XL: 8, XXL: 9 };
     }
 
-    function parseSheet(rows, onlineCols, orderCols, gonghomRatio, musinsaRatio, dataCols) {
+    function parseSheet(rows, onlineCols, orderCols, gonghomRatio, musinsaRatio, etcRatio, dataCols) {
       const result = [];
       let currentStyle = null;
       const hasFreeOnly = onlineCols.FREE >= 0 && onlineCols.S < 0;
+      const useSizeList = onlineCols.sizeList && onlineCols.sizeList.length > 0;
       const sizes = hasFreeOnly
         ? [['FREE','999']]
         : [['S','090'],['M','095'],['L','100'],['XL','105'], ...(onlineCols.XXL >= 0 ? [['XXL','110']] : [])];
       const styleCol = dataCols.styleCol;
       const colorCodeCol = dataCols.colorCodeCol;
       const colorNameCol = dataCols.colorNameCol;
+      const sizeNameByCode = { '090': 'S', '095': 'M', '100': 'L', '105': 'XL', '110': 'XXL', '999': 'FREE' };
 
       for (const row of rows) {
         if (!row || !Array.isArray(row)) continue;
-        while (row.length < Math.max(35, (onlineCols.XL || 0) + 2)) row.push(null);
+        const maxCol = useSizeList && onlineCols.sizeList.length > 0
+          ? Math.max(...onlineCols.sizeList.map(x => x.col))
+          : Math.max(35, (onlineCols.XL || 0) + 2);
+        while (row.length <= maxCol) row.push(null);
 
         if (row[styleCol] && isStyleCode(row[styleCol])) {
           currentStyle = String(row[styleCol]).trim().toUpperCase().replace(/\s/g, '');
@@ -297,8 +412,11 @@
         const colorCode = colorVal;
         const colorName = row[colorNameCol] || '';
 
-        for (const [sizeName, sizeNum] of sizes) {
-          const onlineIdx = onlineCols[sizeName];
+        const sizeEntries = useSizeList ? onlineCols.sizeList.map(x => [sizeNameByCode[x.sizeCode] || x.sizeCode, x.sizeCode, x.col]) : sizes.map(([sn, num]) => [sn, num, onlineCols[sn]]);
+
+        for (const entry of sizeEntries) {
+          const sizeNum = entry[1];
+          const onlineIdx = entry[2];
           if (onlineIdx == null || onlineIdx < 0 || onlineIdx >= row.length) continue;
           let onlineQty = 0;
           try {
@@ -307,8 +425,9 @@
           } catch (e) {}
           if (onlineQty <= 0) continue;
 
+          const sizeName = entry[0];
           let orderQty = 0;
-          if (orderCols && orderCols[sizeName] >= 0 && orderCols[sizeName] < row.length) {
+          if (orderCols && sizeName && orderCols[sizeName] >= 0 && orderCols[sizeName] < row.length) {
             try {
               const ov = row[orderCols[sizeName]];
               if (ov != null && ov !== '') orderQty = Math.floor(parseFloat(ov));
@@ -316,7 +435,8 @@
           }
 
           const gonghom = Math.round(onlineQty * gonghomRatio);
-          const musinsa = onlineQty - gonghom;
+          const musinsa = Math.round(onlineQty * musinsaRatio);
+          const etc = onlineQty - gonghom - musinsa;
 
           result.push({
             단품코드: createSku(currentStyle, colorCode, sizeNum),
@@ -326,7 +446,8 @@
             '발주량': orderQty,
             '온라인 수량': onlineQty,
             '공홈': gonghom,
-            '무신사': musinsa
+            '무신사': musinsa,
+            '이외채널': etc
           });
         }
       }
@@ -343,13 +464,15 @@
 
           const gonghomVal = Math.max(0, Math.min(100, parseFloat(document.getElementById('ratioGonghom').value) || 0));
           const musinsaVal = Math.max(0, Math.min(100, parseFloat(document.getElementById('ratioMusinsa').value) || 0));
-          const ratioSum = gonghomVal + musinsaVal;
+          const etcVal = Math.max(0, Math.min(100, parseFloat(document.getElementById('ratioEtc').value) || 0));
+          const ratioSum = gonghomVal + musinsaVal + etcVal;
           if (Math.abs(ratioSum - 100) > 0.01) {
             showError('안분 비율의 합계가 100%가 되어야 합니다. (현재 ' + ratioSum + '%)');
             return;
           }
           const gonghomRatio = gonghomVal / 100;
           const musinsaRatio = musinsaVal / 100;
+          const etcRatio = etcVal / 100;
 
           const sheetChoice = document.getElementById('sheetSelect').value;
           const sheetName = sheetChoice || wb.SheetNames[0];
@@ -366,7 +489,7 @@
           for (const onlineCols of layouts) {
             if (!onlineCols) continue;
             const dataCols = detectDataColumns(rows, onlineCols);
-            const res = parseSheet(rows, onlineCols, orderCols, gonghomRatio, musinsaRatio, dataCols);
+            const res = parseSheet(rows, onlineCols, orderCols, gonghomRatio, musinsaRatio, etcRatio, dataCols);
             for (const item of res) {
               if (!seen.has(item.단품코드)) {
                 seen.add(item.단품코드);
@@ -375,12 +498,22 @@
             }
           }
 
-          const freeKeys = new Set(result.filter(r => r.사이즈 === '999').map(r => (r.스타일코드 || '') + '|' + (r.컬러 || '')));
-          result = result.filter(r => {
+          const byKey = {};
+          for (const r of result) {
             const key = (r.스타일코드 || '') + '|' + (r.컬러 || '');
-            if (freeKeys.has(key) && r.사이즈 !== '999') return false;
-            return true;
-          });
+            if (!byKey[key]) byKey[key] = { sized: [], free: [] };
+            if (r.사이즈 === '999') byKey[key].free.push(r); else byKey[key].sized.push(r);
+          }
+          const removeSku = new Set();
+          for (const key of Object.keys(byKey)) {
+            const { sized, free } = byKey[key];
+            if (sized.length >= 2 && free.length > 0) {
+              free.forEach(r => removeSku.add(r.단품코드));
+            } else if (sized.length === 1 && sized[0].사이즈 === '090' && free.length > 0) {
+              removeSku.add(sized[0].단품코드);
+            }
+          }
+          result = result.filter(r => !removeSku.has(r.단품코드));
 
           result.sort((a, b) => (a.단품코드 || '').localeCompare(b.단품코드 || ''));
 
@@ -422,13 +555,15 @@
     function updateRatioSum() {
       const g = parseFloat(document.getElementById('ratioGonghom').value) || 0;
       const m = parseFloat(document.getElementById('ratioMusinsa').value) || 0;
-      const sum = g + m;
+      const e = parseFloat(document.getElementById('ratioEtc').value) || 0;
+      const sum = g + m + e;
       const el = document.getElementById('ratioSum');
       el.textContent = '합계: ' + sum + '%' + (Math.abs(sum - 100) < 0.01 ? '' : ' (100%로 맞춰주세요)');
       el.style.color = Math.abs(sum - 100) < 0.01 ? '#34c759' : '#c00';
     }
     document.getElementById('ratioGonghom').addEventListener('input', updateRatioSum);
     document.getElementById('ratioMusinsa').addEventListener('input', updateRatioSum);
+    document.getElementById('ratioEtc').addEventListener('input', updateRatioSum);
     updateRatioSum();
 
     const dropzone = document.getElementById('dropzone');
