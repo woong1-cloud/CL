@@ -1,0 +1,9 @@
+# Streamlit 배포 시 임베드 HTML UI 공간 확보
+[theme]
+primaryColor = "#0071e3"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
